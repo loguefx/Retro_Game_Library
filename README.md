@@ -37,7 +37,19 @@ history. When the NAS has newer saves than the card, it offers to put them on
 the card (the card's old ones kept on the PC). It also offers the NAS's Switch keys
 and firmware to Ryujinx and Eden. See [desktop/README.md](desktop/README.md).
 
+## With Cachy Console
+
+Retro Game Library is built to work alongside
+[Cachy Console](https://github.com/loguefx/CachyOS_SteamOS): set Cachy Console
+up on the PC first, then give the Android app the same NAS, games folder and
+saves folder. Players, saves, history and "carry on" are then shared by every
+device, with nothing to sync. The field-by-field setup, how a save moves
+between devices, and what to check when something is off are in
+[docs/cachy-console.md](docs/cachy-console.md).
+
 ## Documents
+
+- [docs/cachy-console.md](docs/cachy-console.md): using it with Cachy Console
 
 - [docs/nas-format.md](docs/nas-format.md): what is on the NAS, exactly; the
   rules this app and Cachy Console both follow
