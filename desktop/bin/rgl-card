@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Copy game saves from a handheld's SD card to the NAS (see rgl_card/main.py)."""
+import os
+import sys
+
+here = os.path.dirname(os.path.realpath(__file__))
+for lib in (os.path.join(here, ".."),
+            os.path.expanduser("~/.local/lib/retro-game-library")):
+    if os.path.isdir(os.path.join(lib, "rgl_card")):
+        sys.path.insert(0, os.path.abspath(lib))
+        break
+
+from rgl_card.main import main  # noqa: E402
+
+sys.exit(main())
