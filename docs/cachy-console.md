@@ -75,8 +75,9 @@ NAS the Android code wrote.
 
 - **On the PC**, EmuDeck installs the emulators and Cachy Console keeps them up
   to date (Settings → Emulators → *Keep the emulators up to date*,
-  `EMULATOR_UPDATES`, on by default). It also points Ryujinx at the NAS's
-  Switch update and DLC folders.
+  `EMULATOR_UPDATES`, on by default). For the Switch it uses Eden, which it
+  installs itself (EmuDeck no longer does) with the keys and firmware from the
+  NAS, and points at the NAS's Switch update and DLC folders.
 - **On Android**, the app installs the emulators from their official downloads
   (step 4 of its setup), in an `Emulation/` folder laid out like EmuDeck's, so
   each save lands where the emulator on the PC expects it. Android asks you
@@ -102,8 +103,8 @@ written.
   newest versions on the card (all, or the games you tick). The card's old
   files are kept on the PC first.
 - **Switch keys and firmware** found on the NAS (by what the files are; no
-  particular folder names) are offered to Ryujinx and Eden when they lack
-  them.
+  particular folder names) are offered to Eden when it lacks them (and to
+  Ryujinx, if it is installed).
 
 Copying a card's save doesn't change the PC's own record of which save it
 has, and isn't counted as playing (no "carry on" offer elsewhere).
