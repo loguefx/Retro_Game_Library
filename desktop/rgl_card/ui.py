@@ -12,6 +12,7 @@ STATUS = {
     "new": ("Not on the NAS yet", True, "#2e7d32"),
     "newer": ("Newer on the card", True, "#2e7d32"),
     "older": ("The NAS has a newer save", False, "#b26a00"),
+    "both": ("Played on both since: pick one", False, "#b26a00"),
     "same": ("Already on the NAS", False, "#777777"),
     "unusable": ("No emulator here can use this save", False, "#777777"),
 }
@@ -29,9 +30,9 @@ class Signals(QtCore.QObject):
 
 
 class Window(QtWidgets.QWidget):
-    def __init__(self, card, label, block=None, ours=False):
+    def __init__(self, card, label, block=None):
         super().__init__()
-        self.card, self.label, self.block, self.ours = card, label, block, ours
+        self.card, self.label, self.block = card, label, block
         self.g = cachy.mod()
         self.cfg = self.g.config()
         self.rows, self.unmatched, self.found = [], [], {}
@@ -72,7 +73,6 @@ class Window(QtWidgets.QWidget):
         top.addWidget(self.upd_btn)
         lay.addLayout(top)
         self.updates = {}
-        self.offered = False
 
         self.tree = QtWidgets.QTreeWidget()
         self.tree.setColumnCount(4)
@@ -161,9 +161,6 @@ class Window(QtWidgets.QWidget):
         self.show()
         self.raise_()
         self.activateWindow()
-        if self.updates and not self.offered:
-            self.offered = True
-            QtCore.QTimer.singleShot(300, self.offer_updates)
 
     def fill(self):
         self.tree.blockSignals(True)
@@ -232,7 +229,7 @@ class Window(QtWidgets.QWidget):
                          "what's copied.")
         self.note.setText(" ".join(notes))
         self.tree.blockSignals(False)
-        self.all_btn.setEnabled(any(r.status in ("new", "newer", "older") for r in self.rows))
+        self.all_btn.setEnabled(any(r.status in ("new", "newer", "older", "both") for r in self.rows))
         player = self.player.currentText()
         self.updates = {}
         for i, r in enumerate(self.rows):
@@ -288,7 +285,7 @@ class Window(QtWidgets.QWidget):
     # ---- copying -------------------------------------------------------
     def copy(self):
         picked = self.ticked()
-        older = [self.rows[i].game["title"] for i, _ in picked if self.rows[i].status == "older"]
+        older = [self.rows[i].game["title"] for i, _ in picked if self.rows[i].status in ("older", "both")]
         if older:
             ask = QtWidgets.QMessageBox.question(
                 self, "The NAS has a newer save",
@@ -308,6 +305,7 @@ class Window(QtWidgets.QWidget):
             item.setText(3, "Copying…")
             item.setFlags(item.flags() & ~QtCore.Qt.ItemIsUserCheckable)
         player = self.player.currentText()
+        nas.Memory(self.card).player = player
         device = f"SD card ({self.label})"
         jobs = [i for i, _ in picked]
 
@@ -417,7 +415,6 @@ class Window(QtWidgets.QWidget):
                 return
             try:
                 self.card = watch.mount_writable(self.block)
-                self.ours = True
             except OSError as exc:
                 QtWidgets.QMessageBox.warning(self, "Couldn't open the card for writing", str(exc))
                 return
@@ -450,7 +447,6 @@ class Window(QtWidgets.QWidget):
     # ---- the card ------------------------------------------------------
     def safely_remove(self):
         if watch.unmount(self.block):
-            self.ours = False
             self.head.setText("You can take the card out now.")
             self.sub.setText("")
             self.eject.setEnabled(False)
@@ -463,24 +459,16 @@ class Window(QtWidgets.QWidget):
         if self.copying:
             ev.ignore()
             return
-        self.release()
-        ev.accept()
-
-    def release(self):
-        # Mounted read-only just to look: let the desktop have it back as normal.
-        if self.ours and self.block:
-            watch.unmount(self.block)
-            self.ours = False
+        ev.accept()             # the card stays mounted: newer saves are offered while it is in
 
 
-def run(card, label, block=None, ours=False, quiet_if_empty=False):
+def run(card, label, block=None, quiet_if_empty=False):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     app.setApplicationName("Retro Game Library")
     app.setDesktopFileName("rgl-card")
-    win = Window(card, label, block, ours)
+    win = Window(card, label, block)
 
     def empty():
-        win.release()
         app.quit()
     win.start(on_empty=empty if quiet_if_empty else None)
     if not quiet_if_empty:

@@ -1,10 +1,10 @@
-"""Notices a card (or USB stick) going in and opens the saves window for it.
+"""Notices a card (or USB stick) going in and looks after its game saves.
 
 Listens to udisks, the system service desktops use for drives. A card that
-the desktop has already mounted is read where it is; otherwise it is mounted
-read-only here, so nothing can change on it, and unmounted again when the
-window closes. Run from the desktop session (autostart), so mounting needs no
-password.
+the desktop has already mounted is used where it is; otherwise it is mounted
+here the way the desktop would, and stays mounted until it is taken out, so
+newer saves can be put on it. Nothing is written to it without a yes. Run from
+the desktop session (autostart), so mounting needs no password.
 """
 import os
 import subprocess
@@ -15,8 +15,8 @@ UD_PATH = "/org/freedesktop/UDisks2"
 FS = UD + ".Filesystem"
 BLOCK = UD + ".Block"
 DRIVE = UD + ".Drive"
-SETTLE_MS = 2500
-SWITCH_EVERY = 6 * 3600   # how often the NAS is looked at for new Switch keys or firmware        # let the desktop mount it first if it is going to
+SETTLE_MS = 2500          # let the desktop mount it first if it is going to
+SWITCH_EVERY = 6 * 3600   # how often the NAS is looked at for new Switch keys or firmware
 
 
 def _bytes_str(v):
@@ -33,6 +33,7 @@ class Watcher:
         self.Gio, self.GLib = Gio, GLib
         self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
         self.busy = {}          # block path -> window process
+        self.asking = {}        # block path -> the process that asks about newer saves
         self.opener = opener or self.open_window
         self.bus.signal_subscribe(UD, "org.freedesktop.DBus.ObjectManager", "InterfacesAdded",
                                   UD_PATH, None, Gio.DBusSignalFlags.NONE, self.on_added)
@@ -72,31 +73,71 @@ class Watcher:
         if not self.removable(block):
             return False
         points = [_bytes_str(p) for p in fs.get("MountPoints", [])]
-        ours = False
-        if points:
-            where = points[0]
-        else:
+        where = points[0] if points else self.mount(obj)
+        if where:
+            label = block.get("IdLabel") or os.path.basename(where) or "the card"
+            self.busy[obj] = self.opener(where, obj, label)
+        return False
+
+    def mount(self, obj):
+        """The card mounted as the desktop does it; read-only when it can't be
+        written (its lock switch). None when it can't be opened at all."""
+        for options in ({}, {"options": self.GLib.Variant("s", "ro")}):
             try:
                 res = self.bus.call_sync(
                     UD, obj, FS, "Mount",
                     self.GLib.Variant("(a{sv})", ({
-                        "options": self.GLib.Variant("s", "ro"),
-                        "auth.no_user_interaction": self.GLib.Variant("b", True)},)),
+                        **options, "auth.no_user_interaction": self.GLib.Variant("b", True)},)),
                     None, self.Gio.DBusCallFlags.NONE, 30000, None)
-                where, ours = res.unpack()[0], True
+                return res.unpack()[0]
             except Exception as exc:  # noqa: BLE001
-                print(f"rgl-card: could not open {obj}: {exc}", file=sys.stderr, flush=True)
-                return False
-        label = block.get("IdLabel") or os.path.basename(where) or "the card"
-        self.busy[obj] = self.opener(where, obj, ours, label)
-        return False
+                err = exc
+        print(f"rgl-card: could not open {obj}: {err}", file=sys.stderr, flush=True)
+        return None
 
-    def open_window(self, where, obj, ours, label):
-        cmd = [sys.executable, os.path.abspath(sys.argv[0]), "open", where,
-               "--block", obj, "--label", label, "--quiet-if-empty"]
-        if ours:
-            cmd.append("--ours")
-        return subprocess.Popen(cmd)
+    def open_window(self, where, obj, label, look=True):
+        """Asks about newer saves for the card for as long as it is in, and
+        (look) opens the window for copying its saves to the NAS. An Analogue
+        Pocket's saves go to the NAS by themselves, so it needs no window."""
+        cmd = [sys.executable, os.path.abspath(sys.argv[0])]
+        more = [where, "--block", obj, "--label", label]
+        old = self.asking.get(obj)
+        if old and old.poll() is None:
+            old.terminate()
+        self.asking[obj] = subprocess.Popen([*cmd, "updates", *more])
+        if not look or syncs_itself(where):
+            return self.DONE
+        return subprocess.Popen([*cmd, "open", *more, "--quiet-if-empty"])
+
+    class DONE:
+        """No window was needed."""
+        @staticmethod
+        def poll():
+            return 0
+
+    def cards_in_already(self):
+        """Cards that were in before this started (a login): newer saves are
+        asked about for them too. Only card readers' media, not every USB disk."""
+        try:
+            res = self.bus.call_sync(UD, UD_PATH, "org.freedesktop.DBus.ObjectManager",
+                                     "GetManagedObjects", None, None,
+                                     self.Gio.DBusCallFlags.NONE, 10000, None)
+            objects = res.unpack()[0]
+        except Exception:  # noqa: BLE001
+            return False
+        for obj, ifaces in objects.items():
+            block = ifaces.get(BLOCK, {})
+            drive = objects.get(block.get("Drive"), {}).get(DRIVE, {})
+            if FS not in ifaces or not (drive.get("MediaRemovable") or
+                                        drive.get("ConnectionBus") == "sdio") or \
+                    not self.removable(block) or drive.get("Optical"):
+                continue
+            points = [_bytes_str(p) for p in ifaces[FS].get("MountPoints", [])]
+            where = points[0] if points else self.mount(obj)
+            if where:
+                self.open_window(where, obj, block.get("IdLabel") or os.path.basename(where),
+                                 look=False)
+        return False
 
     def check_switch(self):
         """Switch keys and firmware on the NAS that an emulator here lacks:
@@ -108,9 +149,23 @@ class Watcher:
 
     def run(self):
         self.switch_proc = None
+        self.GLib.timeout_add(SETTLE_MS, self.cards_in_already)
         self.GLib.timeout_add_seconds(60, lambda: self.check_switch() and False)
         self.GLib.timeout_add_seconds(SWITCH_EVERY, self.check_switch)
         self.GLib.MainLoop().run()
+
+
+def syncs_itself(where):
+    """An Analogue Pocket's card, with Cachy Console's Pocket sync running."""
+    from . import cachy
+    try:
+        g = cachy.mod()
+        if not g.is_pocket(where) or not g.is_on(g.config().get("POCKET_SYNC"), default=True):
+            return False
+        return subprocess.run(["systemctl", "--user", "is-active", "-q",
+                               "cachy-console-pocket.service"], timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def unmount(obj):

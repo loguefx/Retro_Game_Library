@@ -17,10 +17,11 @@ and library come from it, and saves are written with its own code.
 
 - **The card**: the watcher (`rgl-card watch`, started from Plasma's
   autostart) listens to udisks. A card the desktop already mounted is read
-  where it is; otherwise it is mounted **read-only** just to look, and
-  unmounted again when the window closes. Nothing on the card is written
-  unless you choose to bring newer saves onto it (below).
-  The window only opens when the card has saves.
+  where it is; otherwise it is mounted as the desktop would, and stays mounted
+  until you eject it. Nothing on the card is written unless you choose to bring
+  newer saves onto it (below).
+  The window only opens when the card has saves. An Analogue Pocket's saves go
+  to the NAS by themselves (Cachy Console's Pocket sync), so it opens none.
 - **Finding saves**: the whole card is walked by name. Battery saves
   (`.srm .sav .eep .fla .sra .mpk .dsv .mcd .mcr .rtc`), GameCube `.gci`, Wii
   `title/00010000/<id>/data` and PSP `SAVEDATA` folders (title read from
@@ -38,13 +39,24 @@ and library come from it, and saves are written with its own code.
   made on the PC) stay. This PC's own memory of its saves is not changed, and
   copying is not counted as playing ("carry on" is not offered elsewhere).
 
-- **Newer saves onto the card**: when the NAS has a newer save than the card
-  for some games, the window asks "N game saves are out of date on this card:
-  get the newest versions?" with the games listed (update all, or tick the
-  ones you want). Only then is the card written: opened for writing, each new
-  file written beside the old one, read back and checked, then swapped in;
-  the card's old files are kept on this PC first, in
-  `~/.local/state/retro-game-library/card-backups/<date>-<card>/`.
+- **Newer saves onto the card**: for as long as a card is in, the NAS is
+  looked at for newer saves for the games on it (within seconds of this PC
+  sending one, every two minutes for other devices). A window then asks whether
+  to add them to the card; more games join its list as their saves arrive.
+  "Not now" is remembered until that game has a newer save still. Only after a
+  yes is the card written: each new file beside the old one, read back and
+  checked, then swapped in; the card's old files are kept on this PC first
+  (`~/.local/state/retro-game-library/card-backups/<date>-<card>/`).
+- **Which is newer** goes by what the card and the NAS held the last time they
+  were the same (`cards.json` beside the backups) and by the NAS's history, not
+  by clocks. Only for a card never seen before, with a save the NAS never had,
+  is the card's clock all there is: such a game is listed but not ticked.
+  Played on both since: never offered for the card; pick one in the window.
+- **Every device its own form**: the NAS keeps one form (docs/nas-format.md),
+  and Cachy Console's converter turns each card's into it and back: an N64
+  save as the Pocket, an EverDrive, RetroArch or a standalone Mupen64Plus
+  (`.eep .sra .fla .mpk`) keeps it, a GBA save in the game's own size. A file
+  in a form that isn't known is left alone, with the reason.
 
 ## Switch keys and firmware
 
@@ -66,8 +78,6 @@ one earlier firmware kept), and nothing is changed while it is running.
 - Save states: they only load in the exact same emulator build.
 - Memory cards that hold many games (PS2 `Mcd001.ps2`, DuckStation
   `shared_card_1.mcd`, Dolphin `MemoryCardA.raw`): they can't be given to one game.
-- Standalone N64 emulator saves (`.eep .sra .fla .mpk`): RetroArch keeps N64
-  saves in one `.srm` of its own layout.
 - 3DS, Switch, PS3 and Vita saves: not yet.
 
 ## Tests

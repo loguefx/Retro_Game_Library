@@ -311,6 +311,143 @@ class CardTest(unittest.TestCase):
         # Games whose card save is newer or the same are not offered.
         self.assertEqual(nas.card_updates(rows["Metroid Fusion (USA)"], "Alex", self.cfg), {})
 
+    def _play_on_pc(self, row, data):
+        """A newer save for this game reaches the NAS from another device."""
+        g = self.g
+        pc = tempfile.mkdtemp(dir=TMP)
+        key = f"saves/{row.game['stem']}.srm"
+        write(os.path.join(pc, key), data)
+        with cachy.card_copy("Deck"):
+            g.push_saves(row.game, "Alex", "retroarch", {"saves": f"{pc}/saves"}, [key],
+                         self.cfg, log=lambda m: None)
+
+    def test_z_never_seen_before(self):
+        """A card and a NAS with different saves that were never the same: which is
+        newer goes only by the card's clock, so it is listed but not ticked."""
+        g = self.g
+        card = os.path.join(TMP, "stranger")
+        game = next(x for x in g.read_library() if x["stem"] == "Tetris (World)")
+        write(f"{card}/gb/Tetris (World).srm", b"mine", NOW - 9000)
+        rows, _, _ = nas.plan(card, [game], "Pat", self.cfg, [])
+        nas.copy(rows[0], "Pat", "SD card", self.cfg)
+        write(f"{card}/gb/Tetris (World).srm", b"another one", NOW - 9000)
+        rows, _, _ = nas.plan(card, [game], "Pat", self.cfg, [])
+        self.assertEqual((rows[0].status, rows[0].sure), ("older", False))
+
+    def test_z_every_n64_form(self):
+        g = self.g
+        game = next(x for x in g.read_library() if x["system"] == "n64")
+        eep, fla = bytes(range(256)) * 8, bytes(range(255, -1, -1)) * 512
+        forms = {"emulator": {".eep": eep, ".fla": g._swap4(fla)}, "pocket": {".sav": fla},
+                 "retroarch": {".srm": g.to_library("n64", {".sav": fla})}}
+        for name, files in forms.items():
+            card = os.path.join(TMP, "n64-" + name)
+            for ext, data in files.items():
+                write(f"{card}/N64/{game['stem']}{ext}", data, NOW - 50)
+            player = name.title()
+            rows, _, _ = nas.plan(card, [game], player, self.cfg, [])
+            self.assertEqual([r.status for r in rows], ["new"], name)
+            nas.copy(rows[0], player, "SD card", self.cfg)
+            src = g.nas_battery(player, game, self.cfg)[0]
+            self.assertEqual(read(src), g.to_library("n64", files), name)
+            rows[0].resolve(player, card, self.cfg, [])
+            self.assertEqual(rows[0].status, "same", name)
+            # Played on: each card gets it back in its own form.
+            new = g.to_library("n64", {".sav": fla[::-1]}, read(src))
+            write(src, new)
+            rec = g.read_save(player, game, self.cfg)
+            rec.update(version=2, updated=1)     # whatever the clocks say
+            g.write_json(os.path.join(g.player_save_dir(player, game, self.cfg), "save.json"), rec)
+            rows[0].resolve(player, card, self.cfg, [])
+            self.assertEqual((rows[0].status, rows[0].sure), ("older", True), name)
+            changes = nas.card_updates(rows[0], player, self.cfg)
+            nas.update_card(changes, os.path.join(TMP, "b-" + name))
+            for ext, data in files.items():
+                self.assertEqual(os.path.getsize(f"{card}/N64/{game['stem']}{ext}"), len(data))
+            rows[0].resolve(player, card, self.cfg, [])
+            self.assertEqual(rows[0].status, "same", name)
+
+    def test_zz_asked_while_the_card_stays_in(self):
+        g = self.g
+        for r in self.plan()[0].values():
+            if r.status in ("new", "newer") and r.emu:
+                nas.copy(r, "Alex", "SD card", self.cfg)
+        up = nas.Updates(CARD)
+        up.apply([i["key"] for i in up.pending()], "MUOS")     # what earlier tests left
+        self.assertEqual(up.pending(), [])
+        row = self.plan()[0]["Super Metroid (USA)"]
+        self._play_on_pc(row, b"sm-further")
+        items = up.pending()
+        self.assertEqual([(i["title"], i["from"], i["sure"]) for i in items],
+                         [("Super Metroid", "Deck", True)])
+        # A game that is on the card and has no save there yet.
+        write(f"{CARD}/roms/snes/F-Zero (USA).sfc", b"rom")
+        fz = {"id": "fzero0000000", "system": "snes", "stem": "F-Zero (USA)", "title": "F-Zero",
+              "rel": "snes/F-Zero (USA).sfc", "root": NAS, "launch": "F-Zero (USA).sfc", "size": 3}
+        lib = json.loads(read(g.LIBRARY_CACHE))
+        lib["games"].append(fz)
+        write(g.LIBRARY_CACHE, json.dumps(lib))
+        library, g.read_library = g.read_library, lambda *a, **k: lib["games"]
+        try:
+            row.game = fz
+            self._play_on_pc(row, b"fz")
+            up.rows = None
+            self.assertEqual(sorted(i["title"] for i in up.pending()), ["F-Zero", "Super Metroid"])
+            done, failed = up.apply([i["key"] for i in up.pending()], "MUOS")
+            self.assertEqual((sorted(done), failed), (["F-Zero", "Super Metroid"], []))
+            folder = f"{CARD}/Saves/CurrentProfile/saves/Snes9x"
+            self.assertEqual(read(f"{folder}/Super Metroid (USA).srm"), b"sm-further")
+            self.assertEqual(read(f"{folder}/F-Zero (USA).srm"), b"fz")
+            self.assertEqual(up.pending(), [])
+            # Played on the card and elsewhere: never offered as a replacement.
+            write(f"{folder}/Super Metroid (USA).srm", b"sm-on-the-card")
+            row = self.plan()[0]["Super Metroid (USA)"]
+            self.assertEqual(row.status, "newer")
+            self._play_on_pc(row, b"sm-elsewhere")
+            self.assertEqual(self.plan()[0]["Super Metroid (USA)"].status, "both")
+            self.assertEqual(up.pending(), [])
+        finally:
+            g.read_library = library
+
+    def test_z_the_question(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6 import QtCore, QtWidgets
+        from rgl_card import updates_ui
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        applied = []
+
+        class Fake:
+            card, pocket, rows = CARD, False, [1]
+
+            def apply(self, keys, _label):
+                applied.append(keys)
+                return ["Game " + k for k in keys], []
+
+        def item(key, version=1, sure=True):
+            return {"key": key, "title": "Game " + key, "system": "gba", "updated": NOW,
+                    "from": "Deck", "version": version, "sure": sure, "new": False}
+        w = updates_ui.Asker(CARD, "MUOS", None, Fake())
+        w.show_found([])
+        self.assertFalse(w.isVisible())
+        w.show_found([item("a")])
+        self.assertTrue(w.isVisible())
+        w.list.topLevelItem(0).setCheckState(0, QtCore.Qt.Unchecked)
+        w.show_found([item("a"), item("b"), item("c", sure=False)])
+        self.assertEqual((w.list.topLevelItemCount(), w.ticked()), (3, ["b"]))
+        w.close()
+        w.show_found([item("a"), item("b"), item("c", sure=False)])
+        self.assertFalse(w.isVisible(), "not now: not asked again")
+        w.show_found([item("a", 2), item("b")])
+        self.assertEqual((w.isVisible(), w.ticked()), (True, ["a"]))
+        w.apply()
+        for _ in range(200):
+            app.processEvents()
+            if not w.writing:
+                break
+            time.sleep(0.01)
+        self.assertEqual(applied, [["a"]])
+        self.assertIn("1 save added", w.head.text())
+
     def test_z_psp_folder_gets_new_files(self):
         g = self.g
         rows, _, _ = self.plan()

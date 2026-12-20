@@ -3,6 +3,7 @@
   rgl-card watch            open the saves window whenever a card goes in
   rgl-card open [FOLDER]    the saves window for a card or folder (asks if none)
   rgl-card scan FOLDER      list what would be found, without copying (--player)
+  rgl-card updates FOLDER   while a card is in: asks whenever the NAS has newer saves for it
   rgl-card switch           Switch keys and firmware from the NAS for Ryujinx / Eden
                             (--ask: only open when an emulator here lacks them)
 """
@@ -45,7 +46,13 @@ def cmd_open(args):
         if not folder:
             return 0
     label = args.label or os.path.basename(os.path.normpath(folder)) or folder
-    return ui.run(folder, label, args.block, args.ours, args.quiet_if_empty)
+    return ui.run(folder, label, args.block, args.quiet_if_empty)
+
+
+def cmd_updates(args):
+    from . import updates_ui
+    return updates_ui.run(args.folder, args.label or os.path.basename(
+        os.path.normpath(args.folder)), args.block)
 
 
 def cmd_switch(args):
@@ -71,9 +78,15 @@ def main(argv=None):
     o.add_argument("folder", nargs="?")
     o.add_argument("--label")
     o.add_argument("--block", help=argparse.SUPPRESS)
+    # (passed by a watcher from before an update, until the next login)
     o.add_argument("--ours", action="store_true", help=argparse.SUPPRESS)
     o.add_argument("--quiet-if-empty", action="store_true", help=argparse.SUPPRESS)
     o.set_defaults(fn=cmd_open)
+    u = sub.add_parser("updates")
+    u.add_argument("folder")
+    u.add_argument("--label")
+    u.add_argument("--block", help=argparse.SUPPRESS)
+    u.set_defaults(fn=cmd_updates)
     sw = sub.add_parser("switch")
     sw.add_argument("--ask", action="store_true")
     sw.set_defaults(fn=cmd_switch)

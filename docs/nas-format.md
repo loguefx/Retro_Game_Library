@@ -62,6 +62,25 @@ layout. Anything here that changes must change in both.
 - **files** are keys `<folder label>/<path>`; the labels are the emulator's
   save folders, the same on every device (RetroArch: `saves`, `states`).
 
+### What is inside a save
+
+The NAS holds **one form** of each save, whatever device it came from: for the
+`retroarch` key, the file RetroArch writes. A device that keeps its saves
+otherwise converts on its way in and out (`to_library` and `for_device` in
+cachy-console-games); it never puts its own file there as it is, and a file in
+an unknown form is refused, not guessed at.
+
+- **N64** `.srm`, always 296,960 bytes: EEPROM 0x800, four Controller Paks of
+  0x8000, SRAM 0x8000, FlashRAM 0x20000. SRAM and FlashRAM have each four bytes
+  reversed compared with the console; EEPROM and the paks do not. The same for
+  Mupen64Plus-Next (also its GLES3 build on Android) and ParaLLEl.
+  A Pocket or flash cart file is one of those parts, in the console's order,
+  512, 2,048, 32,768 or 131,072 bytes long.
+- **GBA**: the save's own bytes first; RetroArch may pad the file with FF to
+  131,072 bytes. Devices with real save chips get the game's own size.
+- **Game Boy, NES, SNES, Master System, Game Gear**: the same bytes everywhere.
+  A clock some devices add after a Game Boy or GBA save is not sent.
+
 ### The rules (never by file times: clocks lie)
 
 1. A device remembers, per game, the version and hash it last had

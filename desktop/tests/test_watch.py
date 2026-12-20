@@ -50,7 +50,7 @@ def watcher(bus):
     from gi.repository import Gio
     w.Gio, w.GLib, w.bus, w.busy = Gio, GLib, bus, {}
     w.opened = []
-    w.opener = lambda where, obj, ours, label: w.opened.append((where, obj, ours, label)) or _Done()
+    w.opener = lambda where, obj, label: w.opened.append((where, obj, label)) or _Done()
     return w
 
 
@@ -64,18 +64,55 @@ class WatchTest(unittest.TestCase):
         bus = FakeBus(mounted=True)
         w = watcher(bus)
         w.check(CARD)
-        self.assertEqual(w.opened, [("/run/media/me/MUOS", CARD, False, "MUOS")])
+        self.assertEqual(w.opened, [("/run/media/me/MUOS", CARD, "MUOS")])
         self.assertEqual(bus.calls, [])
 
-    def test_card_not_mounted_is_mounted_read_only(self):
+    def test_card_not_mounted_is_mounted_as_the_desktop_would(self):
         bus = FakeBus(mounted=False)
         w = watcher(bus)
         w.check(CARD)
-        self.assertEqual(w.opened, [("/run/media/me/MUOS-ro", CARD, True, "MUOS")])
+        self.assertEqual(w.opened, [("/run/media/me/MUOS-ro", CARD, "MUOS")])
         (path, iface, method, (opts,)), = bus.calls
         self.assertEqual((path, iface, method), (CARD, watch.FS, "Mount"))
-        self.assertEqual(opts["options"], "ro")
+        self.assertNotIn("options", opts)
         self.assertTrue(opts["auth.no_user_interaction"])
+
+    def test_locked_card_is_still_read(self):
+        bus = FakeBus(mounted=False)
+        real = bus.call_sync
+
+        def locked(name, path, iface, method, params, *a):
+            if method == "Mount" and "options" not in params.unpack()[0]:
+                raise OSError("write-protected")
+            return real(name, path, iface, method, params, *a)
+        bus.call_sync = locked
+        w = watcher(bus)
+        w.check(CARD)
+        self.assertEqual(len(w.opened), 1)
+        self.assertEqual(bus.calls[0][3][0]["options"], "ro")
+
+    def test_pocket_needs_no_copy_window_but_is_asked_about(self):
+        started = []
+
+        class Proc(_Done):
+            def __init__(self, cmd):
+                started.append(cmd[2])
+
+            def terminate(self):
+                started.append("ended")
+        real, syncs = watch.subprocess.Popen, watch.syncs_itself
+        watch.subprocess.Popen = Proc
+        try:
+            w = watcher(FakeBus(mounted=True))
+            w.asking = {}
+            watch.syncs_itself = lambda where: True
+            w.open_window("/x", CARD, "Pocket")
+            self.assertEqual(started, ["updates"])
+            watch.syncs_itself = lambda where: False
+            w.open_window("/x", CARD, "MUOS")
+            self.assertEqual(started, ["updates", "updates", "open"])
+        finally:
+            watch.subprocess.Popen, watch.syncs_itself = real, syncs
 
     def test_internal_disk_is_left_alone(self):
         bus = FakeBus(mounted=True)
